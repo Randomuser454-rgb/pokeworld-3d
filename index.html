@@ -1,0 +1,1472 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PokéWorld 3D - Gran Aventura</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { margin: 0; overflow: hidden; font-family: 'Inter', sans-serif; background: #000; user-select: none; }
+        canvas { display: block; outline: none; }
+        
+        /* UI Layers */
+        #login-screen, #register-screen, #starter-screen, #battle-overlay, #game-over, #transition-screen, #backpack-overlay, #switch-overlay {
+            position: fixed; inset: 0; z-index: 100; display: flex;
+            flex-direction: column; align-items: center; justify-content: center;
+        }
+
+        #login-screen { background: radial-gradient(circle at center, #1e293b 0%, #000 100%); z-index: 160; }
+        #register-screen { background: radial-gradient(circle at center, #1e293b 0%, #000 100%); z-index: 160; display: none; }
+        #starter-screen { background: radial-gradient(circle at center, #1e293b 0%, #000 100%); z-index: 150; display: none; }
+        #battle-overlay { background: rgba(0,0,0,0.85); backdrop-filter: blur(5px); display: none; z-index: 100; }
+        #game-over { background: rgba(0,0,0,0.95); display: none; z-index: 200; }
+        #backpack-overlay { background: rgba(0,0,0,0.85); backdrop-filter: blur(5px); display: none; z-index: 120; }
+        #switch-overlay { background: rgba(0,0,0,0.85); backdrop-filter: blur(5px); display: none; z-index: 130; }
+        
+        /* Transición de Portales */
+        #transition-screen {
+            background: black;
+            z-index: 300;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.5s ease-in-out;
+        }
+        #transition-screen.active { opacity: 1; pointer-events: all; }
+
+        /* Barras de Vida */
+        .hp-bar { height: 12px; background: #334155; border-radius: 6px; overflow: hidden; border: 2px solid #1e293b; }
+        .hp-fill { height: 100%; background: linear-gradient(90deg, #4ade80, #22c55e); transition: width 0.5s cubic-bezier(0.4, 0, 0.2, 1); }
+        .hp-low { background: linear-gradient(90deg, #ef4444, #b91c1c); }
+        .hp-mid { background: linear-gradient(90deg, #facc15, #eab308); }
+
+        /* Inventario */
+        #inventory {
+            position: fixed; right: 20px; top: 20px; width: 260px;
+            background: rgba(15, 23, 42, 0.9); backdrop-filter: blur(10px);
+            border-radius: 16px; padding: 15px; color: white; border: 1px solid rgba(255,255,255,0.1);
+            max-height: 85vh; overflow-y: auto; display: none; z-index: 50;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.5);
+        }
+
+        .poke-card {
+            background: rgba(255,255,255,0.05); padding: 10px; border-radius: 12px;
+            margin-bottom: 8px; cursor: pointer; border: 2px solid transparent; transition: 0.2s;
+        }
+        .poke-card:hover { background: rgba(255,255,255,0.1); }
+        .poke-card.active { border-color: #facc15; background: rgba(250, 204, 21, 0.1); }
+
+        /* Botones */
+        .btn-action {
+            background: #facc15; color: #000; font-weight: 800; padding: 14px 28px;
+            border-radius: 12px; text-transform: uppercase; transition: 0.2s;
+            border: none; cursor: pointer; box-shadow: 0 4px 0 #ca8a04;
+        }
+        .btn-action:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 6px 0 #ca8a04; background: #fde047; }
+        .btn-action:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 0 0 #ca8a04; }
+        .btn-action:disabled { background: #94a3b8; color: #475569; box-shadow: none; cursor: not-allowed; opacity: 0.7; }
+
+        /* Animaciones de Batalla */
+        @keyframes shake {
+            0% { transform: translate(1px, 1px) rotate(0deg); }
+            10% { transform: translate(-1px, -2px) rotate(-1deg); }
+            20% { transform: translate(-3px, 0px) rotate(1deg); }
+            30% { transform: translate(3px, 2px) rotate(0deg); }
+            40% { transform: translate(1px, -1px) rotate(1deg); }
+            50% { transform: translate(-1px, 2px) rotate(-1deg); }
+            60% { transform: translate(-3px, 1px) rotate(0deg); }
+            70% { transform: translate(3px, 1px) rotate(-1deg); }
+            80% { transform: translate(-1px, -1px) rotate(1deg); }
+            90% { transform: translate(1px, 2px) rotate(0deg); }
+            100% { transform: translate(1px, -2px) rotate(-1deg); }
+        }
+        .shake-anim { animation: shake 0.5s; }
+        
+        @keyframes flashRed {
+            0% { filter: brightness(1) sepia(0) hue-rotate(0) saturate(1); }
+            50% { filter: brightness(0.5) sepia(1) hue-rotate(-50deg) saturate(5); }
+            100% { filter: brightness(1) sepia(0) hue-rotate(0) saturate(1); }
+        }
+        .damage-anim { animation: flashRed 0.3s; }
+
+        /* Badges */
+        .badge { font-size: 10px; padding: 2px 8px; border-radius: 99px; font-weight: bold; text-transform: uppercase; letter-spacing: 0.5px; }
+        .rank-legendary { background: #ef4444; color: white; box-shadow: 0 0 10px #ef4444; }
+        .rank-epic { background: #a855f7; color: white; box-shadow: 0 0 5px #a855f7; }
+        .rank-rare { background: #3b82f6; color: white; }
+        .rank-common { background: #64748b; color: white; }
+
+        .type-badge {
+            font-size: 9px;
+            padding: 2px 6px;
+            border-radius: 99px;
+            font-weight: bold;
+            margin-left: 4px;
+        }
+
+        .type-grass { background: #78c850; color: white; }
+        .type-fire { background: #f08030; color: white; }
+        .type-water { background: #6890f0; color: white; }
+        .type-normal { background: #a8a878; color: white; }
+        .type-electric { background: #f8d030; color: black; }
+        .type-psychic { background: #f85888; color: white; }
+        .type-ice { background: #98d8d8; color: black; }
+        .type-fighting { background: #c03028; color: white; }
+        .type-poison { background: #a040a0; color: white; }
+        .type-ground { background: #e0c068; color: black; }
+        .type-flying { background: #a890f0; color: black; }
+        .type-rock { background: #b8a038; color: white; }
+        .type-bug { background: #a8b820; color: black; }
+        .type-ghost { background: #705898; color: white; }
+        .type-steel { background: #b8b8d0; color: black; }
+        .type-dragon { background: #7038f8; color: white; }
+        .type-dark { background: #705848; color: white; }
+        .type-fairy { background: #ee99ac; color: black; }
+
+        #toast {
+            position: fixed; bottom: 30px; left: 50%; transform: translateX(-50%);
+            background: rgba(15, 23, 42, 0.95); color: white; padding: 12px 24px;
+            border-radius: 99px; border: 1px solid #facc15; font-weight: bold;
+            display: none; z-index: 200; text-align: center; box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+        }
+
+        #backpack-btn {
+            position: fixed; bottom: 30px; left: 50%; transform: translateX(-50%);
+            display: none; z-index: 60;
+        }
+
+        #save-exit-btn {
+            position: fixed; bottom: 80px; left: 50%; transform: translateX(-50%);
+            display: none; z-index: 60;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Pantalla de Login -->
+    <div id="login-screen">
+        <div class="text-center mb-10">
+            <h1 class="text-transparent bg-clip-text bg-gradient-to-r from-yellow-400 to-red-500 text-6xl font-black mb-2 italic uppercase tracking-tighter filter drop-shadow-lg">PokéWorld 3D</h1>
+            <p class="text-slate-400 text-sm uppercase tracking-[0.5em]">Edición Deluxe</p>
+        </div>
+        <p class="text-white mb-8 text-lg font-medium">Inicia sesión con tu nick</p>
+        <div class="flex flex-col gap-4 w-full max-w-md px-4">
+            <input id="nick-input" type="text" placeholder="Nick" class="bg-slate-800/50 p-4 rounded-2xl border-2 border-slate-700 text-white focus:border-yellow-500 outline-none transition-all">
+            <input id="password-input" type="password" placeholder="Contraseña" class="bg-slate-800/50 p-4 rounded-2xl border-2 border-slate-700 text-white focus:border-yellow-500 outline-none transition-all">
+            <button onclick="login()" class="btn-action">Iniciar Sesión</button>
+            <button onclick="showRegister()" class="btn-action bg-blue-600 text-white">Registrarse</button>
+        </div>
+    </div>
+
+    <!-- Pantalla de Registro -->
+    <div id="register-screen">
+        <div class="text-center mb-10">
+            <h1 class="text-transparent bg-clip-text bg-gradient-to-r from-yellow-400 to-red-500 text-6xl font-black mb-2 italic uppercase tracking-tighter filter drop-shadow-lg">PokéWorld 3D</h1>
+            <p class="text-slate-400 text-sm uppercase tracking-[0.5em]">Edición Deluxe</p>
+        </div>
+        <p class="text-white mb-8 text-lg font-medium">Regístrate con un nick</p>
+        <div class="flex flex-col gap-4 w-full max-w-md px-4">
+            <input id="reg-nick-input" type="text" placeholder="Nick" class="bg-slate-800/50 p-4 rounded-2xl border-2 border-slate-700 text-white focus:border-yellow-500 outline-none transition-all">
+            <input id="reg-password-input" type="password" placeholder="Contraseña" class="bg-slate-800/50 p-4 rounded-2xl border-2 border-slate-700 text-white focus:border-yellow-500 outline-none transition-all">
+            <input id="reg-confirm-password-input" type="password" placeholder="Confirmar Contraseña" class="bg-slate-800/50 p-4 rounded-2xl border-2 border-slate-700 text-white focus:border-yellow-500 outline-none transition-all">
+            <button onclick="register()" class="btn-action">Registrarse</button>
+            <button onclick="showLogin()" class="btn-action bg-blue-600 text-white">Volver a Iniciar Sesión</button>
+        </div>
+    </div>
+
+    <!-- Pantalla de Carga/Transición -->
+    <div id="transition-screen">
+        <h2 class="text-white text-2xl font-bold tracking-widest animate-pulse">VIAJANDO...</h2>
+    </div>
+
+    <!-- Selección Inicial -->
+    <div id="starter-screen">
+        <div class="text-center mb-10">
+            <h1 class="text-transparent bg-clip-text bg-gradient-to-r from-yellow-400 to-red-500 text-6xl font-black mb-2 italic uppercase tracking-tighter filter drop-shadow-lg">PokéWorld 3D</h1>
+            <p class="text-slate-400 text-sm uppercase tracking-[0.5em]">Edición Deluxe</p>
+        </div>
+        <p class="text-white mb-8 text-lg font-medium">Elige tu compañero para comenzar la aventura</p>
+        <div class="flex flex-wrap justify-center gap-6">
+            <button onclick="pickStarter(1)" class="group bg-slate-800/50 hover:bg-green-900/40 p-6 rounded-3xl border-2 border-slate-700 hover:border-green-500 transition-all duration-300 transform hover:scale-105">
+                <img src="https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/1.png" class="w-32 h-32 object-contain drop-shadow-2xl group-hover:scale-110 transition duration-300">
+                <p class="text-white font-bold mt-4 text-xl group-hover:text-green-400">Bulbasaur</p>
+            </button>
+            <button onclick="pickStarter(4)" class="group bg-slate-800/50 hover:bg-red-900/40 p-6 rounded-3xl border-2 border-slate-700 hover:border-red-500 transition-all duration-300 transform hover:scale-105">
+                <img src="https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/4.png" class="w-32 h-32 object-contain drop-shadow-2xl group-hover:scale-110 transition duration-300">
+                <p class="text-white font-bold mt-4 text-xl group-hover:text-red-400">Charmander</p>
+            </button>
+            <button onclick="pickStarter(7)" class="group bg-slate-800/50 hover:bg-blue-900/40 p-6 rounded-3xl border-2 border-slate-700 hover:border-blue-500 transition-all duration-300 transform hover:scale-105">
+                <img src="https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/7.png" class="w-32 h-32 object-contain drop-shadow-2xl group-hover:scale-110 transition duration-300">
+                <p class="text-white font-bold mt-4 text-xl group-hover:text-blue-400">Squirtle</p>
+            </button>
+        </div>
+    </div>
+
+    <!-- UI Inventario -->
+    <div id="inventory">
+        <div class="flex justify-between items-center mb-4 border-b border-white/10 pb-2">
+            <h2 class="text-xs font-black text-slate-400 uppercase tracking-widest">Tu Equipo</h2>
+            <span id="team-count" class="text-xs text-yellow-400 font-bold">0/4</span>
+        </div>
+        <div id="team-list"></div>
+        <div class="mt-4 pt-2 border-t border-white/10">
+            <span id="candies-count" class="text-xs text-yellow-400 font-bold">Caramelos: 0</span>
+        </div>
+        <div class="mt-2">
+            <span id="potions-count" class="text-xs text-yellow-400 font-bold">Pociones: 0</span>
+        </div>
+        <div class="mt-2 flex gap-2">
+            <button id="craft-potion-btn" onclick="craftPotion()" class="btn-action text-xs py-1 px-2 disabled:opacity-50">Crear Poción (3 caramelos)</button>
+            <button id="use-potion-btn" onclick="usePotion()" class="btn-action text-xs py-1 px-2 disabled:opacity-50">Usar Poción</button>
+        </div>
+        <div class="mt-4 pt-2 border-t border-white/10 text-[10px] text-slate-500 text-center">
+            Muevete con W, A, S, D
+        </div>
+    </div>
+
+    <!-- UI Batalla -->
+    <div id="battle-overlay">
+        <div class="flex flex-col md:flex-row gap-8 md:gap-24 items-center mb-8 w-full max-w-4xl justify-center px-4">
+            
+            <!-- Enemigo -->
+            <div id="enemy-container" class="text-center w-full md:w-auto transform transition-all">
+                <div class="bg-slate-900/80 backdrop-blur-md p-6 rounded-3xl border border-white/10 shadow-2xl relative">
+                    <div class="absolute -top-3 left-1/2 transform -translate-x-1/2">
+                        <span id="enemy-rank" class="badge rank-common shadow-lg">Común</span>
+                    </div>
+                    <div class="flex justify-between items-end mb-2 px-1 flex-wrap">
+                        <p id="enemy-name" class="text-white font-black uppercase text-lg tracking-wide"></p>
+                        <div id="enemy-types" class="flex gap-1"></div>
+                        <p id="enemy-hp-text" class="text-slate-400 text-xs font-mono">100/100</p>
+                    </div>
+                    <div class="w-full md:w-64 hp-bar mb-6 bg-slate-800"><div id="enemy-hp" class="hp-fill"></div></div>
+                    <div class="h-40 flex items-center justify-center">
+                        <img id="enemy-img" src="" class="w-40 h-40 object-contain drop-shadow-2xl filter brightness-110">
+                    </div>
+                </div>
+            </div>
+
+            <div class="text-white font-black text-6xl italic opacity-20 hidden md:block">VS</div>
+
+            <!-- Jugador -->
+            <div id="player-container" class="text-center w-full md:w-auto transform transition-all">
+                <div class="bg-slate-900/80 backdrop-blur-md p-6 rounded-3xl border border-yellow-500/20 shadow-2xl">
+                    <div class="flex justify-between items-end mb-2 px-1 flex-wrap">
+                        <p id="player-name" class="text-white font-black uppercase text-lg tracking-wide text-yellow-400"></p>
+                        <div id="player-types" class="flex gap-1"></div>
+                        <p id="player-hp-text" class="text-slate-400 text-xs font-mono">100/100</p>
+                    </div>
+                    <div class="w-full md:w-64 hp-bar mb-6 bg-slate-800"><div id="player-hp" class="hp-fill"></div></div>
+                    <div class="h-40 flex items-center justify-center">
+                        <img id="player-img" src="" class="w-40 h-40 object-contain drop-shadow-2xl scale-x-[-1]">
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="bg-black/60 backdrop-blur-md px-8 py-4 rounded-full border border-white/10 mb-8 min-h-[80px] flex items-center justify-center max-w-2xl w-full mx-4">
+            <p id="battle-text" class="text-white text-xl font-bold text-center"></p>
+        </div>
+
+        <div class="flex gap-4 flex-wrap justify-center">
+            <button id="atk-btn" onclick="battleAction('attack')" class="btn-action min-w-[140px]">⚔️ Atacar</button>
+            <button id="cap-btn" onclick="battleAction('capture')" class="btn-action bg-red-600 text-white border-red-800 min-w-[140px] hover:bg-red-500">🔴 Capturar</button>
+            <button id="run-btn" onclick="endBattle(true)" class="btn-action bg-slate-700 text-white border-slate-900 min-w-[140px] hover:bg-slate-600">🏃 Huir</button>
+        </div>
+    </div>
+
+    <!-- Notificaciones -->
+    <div id="toast"></div>
+
+    <!-- Game Over -->
+    <div id="game-over">
+        <h1 class="text-red-500 text-7xl font-black mb-2 italic tracking-tighter">DERROTA</h1>
+        <p class="text-slate-400 mb-8 uppercase tracking-widest">Tu equipo no puede continuar</p>
+        <button onclick="location.reload()" class="btn-action">Reiniciar Mundo</button>
+    </div>
+
+    <!-- Backpack Overlay -->
+    <div id="backpack-overlay">
+        <div class="bg-slate-900/80 backdrop-blur-md p-8 rounded-3xl border border-white/10 shadow-2xl w-full max-w-md max-h-[80vh] overflow-y-auto">
+            <h2 class="text-white font-black uppercase text-lg tracking-wide mb-4 text-center">Mochila</h2>
+            <span id="backpack-count-overlay" class="text-yellow-400 font-bold block text-center mb-4">0/50</span>
+            <div id="backpack-list-overlay"></div>
+            <button onclick="closeBackpack()" class="btn-action w-full mt-6">Cerrar</button>
+        </div>
+    </div>
+
+    <!-- Switch Pokémon Overlay -->
+    <div id="switch-overlay">
+        <div class="bg-slate-900/80 backdrop-blur-md p-8 rounded-3xl border border-white/10 shadow-2xl w-full max-w-md max-h-[80vh] overflow-y-auto">
+            <h2 class="text-white font-black uppercase text-lg tracking-wide mb-4 text-center">Elige el siguiente Pokémon</h2>
+            <div id="switch-list"></div>
+        </div>
+    </div>
+
+    <!-- Botón de Mochila -->
+    <button id="backpack-btn" onclick="openBackpack()" class="btn-action">Mochila</button>
+
+    <!-- Botón de Guardar y Salir -->
+    <button id="save-exit-btn" onclick="saveAndExit()" class="btn-action bg-red-600 text-white">Guardar y Salir</button>
+
+    <script>
+        // --- Configuración y Datos ---
+        const RANKS = {
+            COMMON: { label: 'Común', multiplier: 1, color: 'rank-common', scale: 3.5, power: 15, catchRate: 0.6, candies: 1 },
+            RARE: { label: 'Raro', multiplier: 1.4, color: 'rank-rare', scale: 4.5, power: 25, catchRate: 0.4, candies: 3 },
+            EPIC: { label: 'Épico', multiplier: 2.2, color: 'rank-epic', scale: 6.0, power: 45, catchRate: 0.2, candies: 5 },
+            LEGENDARY: { label: 'Legendario', multiplier: 4.5, color: 'rank-legendary', scale: 9.0, power: 85, catchRate: 0.05, candies: 10 }
+        };
+
+        const TYPE_CHART = {
+            Normal:   { super: [], notVery: ['Rock','Steel'], immune: ['Ghost'] },
+            Fire:     { super: ['Grass','Ice','Bug','Steel'], notVery: ['Fire','Water','Rock','Dragon'], immune: [] },
+            Water:    { super: ['Fire','Ground','Rock'], notVery: ['Water','Grass','Dragon'], immune: [] },
+            Grass:    { super: ['Water','Ground','Rock'], notVery: ['Fire','Grass','Poison','Flying','Bug','Dragon','Steel'], immune: [] },
+            Electric: { super: ['Water','Flying'], notVery: ['Electric','Grass','Dragon'], immune: ['Ground'] },
+            Ice:      { super: ['Grass','Ground','Flying','Dragon'], notVery: ['Fire','Water','Ice','Steel'], immune: [] },
+            Fighting: { super: ['Normal','Ice','Rock','Dark','Steel'], notVery: ['Poison','Flying','Psychic','Bug','Fairy'], immune: ['Ghost'] },
+            Poison:   { super: ['Grass','Fairy'], notVery: ['Poison','Ground','Rock','Ghost'], immune: ['Steel'] },
+            Ground:   { super: ['Fire','Electric','Poison','Rock','Steel'], notVery: ['Grass','Bug'], immune: ['Flying'] },
+            Flying:   { super: ['Grass','Fighting','Bug'], notVery: ['Electric','Rock','Steel'], immune: [] },
+            Psychic:  { super: ['Fighting','Poison'], notVery: ['Psychic','Steel'], immune: ['Dark'] },
+            Bug:      { super: ['Grass','Psychic','Dark'], notVery: ['Fire','Fighting','Poison','Flying','Ghost','Steel','Fairy'], immune: [] },
+            Rock:     { super: ['Fire','Ice','Flying','Bug'], notVery: ['Fighting','Ground','Steel'], immune: [] },
+            Ghost:    { super: ['Psychic','Ghost'], notVery: ['Dark'], immune: ['Normal'] },
+            Dragon:   { super: ['Dragon'], notVery: ['Steel'], immune: ['Fairy'] },
+            Dark:     { super: ['Psychic','Ghost'], notVery: ['Fighting','Dark','Fairy'], immune: [] },
+            Steel:    { super: ['Ice','Rock','Fairy'], notVery: ['Fire','Water','Electric','Steel'], immune: [] },
+            Fairy:    { super: ['Fighting','Dragon','Dark'], notVery: ['Fire','Poison','Steel'], immune: [] }
+        };
+
+        function getTypeMultiplier(attackType, defendTypes) {
+            let multiplier = 1;
+            defendTypes.forEach(defType => {
+                if (TYPE_CHART[attackType]?.immune?.includes(defType)) multiplier *= 0;
+                else if (TYPE_CHART[attackType]?.super?.includes(defType)) multiplier *= 2;
+                else if (TYPE_CHART[attackType]?.notVery?.includes(defType)) multiplier *= 0.5;
+            });
+            return multiplier;
+        }
+
+        // Pokédex expandida con tipos
+        const POKEDEX_DATA = {
+            1: { name: "Bulbasaur", rank: 'COMMON', stage: 1, next: 2, types: ['Grass', 'Poison'] },
+            2: { name: "Ivysaur", rank: 'RARE', stage: 2, next: 3, types: ['Grass', 'Poison'] },
+            3: { name: "Venusaur", rank: 'EPIC', stage: 3, next: null, types: ['Grass', 'Poison'] },
+            4: { name: "Charmander", rank: 'COMMON', stage: 1, next: 5, types: ['Fire'] },
+            5: { name: "Charmeleon", rank: 'RARE', stage: 2, next: 6, types: ['Fire'] },
+            6: { name: "Charizard", rank: 'EPIC', stage: 3, next: null, types: ['Fire', 'Flying'] },
+            7: { name: "Squirtle", rank: 'COMMON', stage: 1, next: 8, types: ['Water'] },
+            8: { name: "Wartortle", rank: 'RARE', stage: 2, next: 9, types: ['Water'] },
+            9: { name: "Blastoise", rank: 'EPIC', stage: 3, next: null, types: ['Water'] },
+            10: { name: "Caterpie", rank: 'COMMON', stage: 1, next: 12, types: ['Bug'] },
+            12: { name: "Butterfree", rank: 'COMMON', stage: 3, next: null, types: ['Bug', 'Flying'] },
+            16: { name: "Pidgey", rank: 'COMMON', stage: 1, next: 18, types: ['Normal', 'Flying'] },
+            18: { name: "Pidgeot", rank: 'EPIC', stage: 3, next: null, types: ['Normal', 'Flying'] },
+            19: { name: "Rattata", rank: 'COMMON', stage: 1, next: null, types: ['Normal'] },
+            25: { name: "Pikachu", rank: 'RARE', stage: 1, next: 26, types: ['Electric'] },
+            26: { name: "Raichu", rank: 'EPIC', stage: 2, next: null, types: ['Electric'] },
+            37: { name: "Vulpix", rank: 'RARE', stage: 1, next: 38, types: ['Fire'] },
+            38: { name: "Ninetales", rank: 'EPIC', stage: 2, next: null, types: ['Fire'] },
+            41: { name: "Zubat", rank: 'COMMON', stage: 1, next: 42, types: ['Poison', 'Flying'] },
+            42: { name: "Golbat", rank: 'RARE', stage: 2, next: null, types: ['Poison', 'Flying'] },
+            43: { name: "Oddish", rank: 'COMMON', stage: 1, next: 45, types: ['Grass', 'Poison'] },
+            45: { name: "Vileplume", rank: 'EPIC', stage: 3, next: null, types: ['Grass', 'Poison'] },
+            50: { name: "Diglett", rank: 'COMMON', stage: 1, next: null, types: ['Ground'] },
+            52: { name: "Meowth", rank: 'COMMON', stage: 1, next: null, types: ['Normal'] },
+            54: { name: "Psyduck", rank: 'COMMON', stage: 1, next: 55, types: ['Water'] },
+            55: { name: "Golduck", rank: 'RARE', stage: 2, next: null, types: ['Water'] },
+            56: { name: "Mankey", rank: 'COMMON', stage: 1, next: null, types: ['Fighting'] },
+            58: { name: "Growlithe", rank: 'RARE', stage: 1, next: 59, types: ['Fire'] },
+            59: { name: "Arcanine", rank: 'EPIC', stage: 2, next: null, types: ['Fire'] },
+            63: { name: "Abra", rank: 'RARE', stage: 1, next: 65, types: ['Psychic'] },
+            65: { name: "Alakazam", rank: 'EPIC', stage: 3, next: null, types: ['Psychic'] },
+            66: { name: "Machop", rank: 'COMMON', stage: 1, next: 68, types: ['Fighting'] },
+            68: { name: "Machamp", rank: 'EPIC', stage: 3, next: null, types: ['Fighting'] },
+            72: { name: "Tentacool", rank: 'COMMON', stage: 1, next: null, types: ['Water', 'Poison'] },
+            74: { name: "Geodude", rank: 'COMMON', stage: 1, next: 76, types: ['Rock', 'Ground'] },
+            76: { name: "Golem", rank: 'EPIC', stage: 3, next: null, types: ['Rock', 'Ground'] },
+            77: { name: "Ponyta", rank: 'RARE', stage: 1, next: 78, types: ['Fire'] },
+            78: { name: "Rapidash", rank: 'EPIC', stage: 2, next: null, types: ['Fire'] },
+            79: { name: "Slowpoke", rank: 'COMMON', stage: 1, next: null, types: ['Water', 'Psychic'] },
+            81: { name: "Magnemite", rank: 'COMMON', stage: 1, next: null, types: ['Electric', 'Steel'] },
+            86: { name: "Seel", rank: 'COMMON', stage: 1, next: null, types: ['Water', 'Ice'] },
+            92: { name: "Gastly", rank: 'COMMON', stage: 1, next: 94, types: ['Ghost', 'Poison'] },
+            94: { name: "Gengar", rank: 'EPIC', stage: 3, next: null, types: ['Ghost', 'Poison'] },
+            95: { name: "Onix", rank: 'EPIC', stage: 1, next: null, types: ['Rock', 'Ground'] },
+            98: { name: "Krabby", rank: 'COMMON', stage: 1, next: null, types: ['Water'] },
+            104: { name: "Cubone", rank: 'COMMON', stage: 1, next: null, types: ['Ground'] },
+            109: { name: "Koffing", rank: 'COMMON', stage: 1, next: null, types: ['Poison'] },
+            111: { name: "Rhyhorn", rank: 'RARE', stage: 1, next: 112, types: ['Ground', 'Rock'] },
+            112: { name: "Rhydon", rank: 'EPIC', stage: 2, next: null, types: ['Ground', 'Rock'] },
+            116: { name: "Horsea", rank: 'COMMON', stage: 1, next: null, types: ['Water'] },
+            120: { name: "Staryu", rank: 'COMMON', stage: 1, next: null, types: ['Water'] },
+            123: { name: "Scyther", rank: 'RARE', stage: 1, next: null, types: ['Bug', 'Flying'] },
+            126: { name: "Magmar", rank: 'RARE', stage: 1, next: null, types: ['Fire'] },
+            129: { name: "Magikarp", rank: 'COMMON', stage: 1, next: 130, types: ['Water'] },
+            130: { name: "Gyarados", rank: 'EPIC', stage: 2, next: null, types: ['Water', 'Flying'] },
+            131: { name: "Lapras", rank: 'RARE', stage: 1, next: null, types: ['Water', 'Ice'] },
+            133: { name: "Eevee", rank: 'COMMON', stage: 1, next: null, types: ['Normal'] },
+            134: { name: "Vaporeon", rank: 'RARE', stage: 2, next: null, types: ['Water'] },
+            135: { name: "Jolteon", rank: 'RARE', stage: 2, next: null, types: ['Electric'] },
+            136: { name: "Flareon", rank: 'RARE', stage: 2, next: null, types: ['Fire'] },
+            143: { name: "Snorlax", rank: 'EPIC', stage: 1, next: null, types: ['Normal'] },
+            149: { name: "Dragonite", rank: 'LEGENDARY', stage: 3, next: null, types: ['Dragon', 'Flying'] },
+            150: { name: "Mewtwo", rank: 'LEGENDARY', stage: 1, next: null, types: ['Psychic'] },
+            151: { name: "Mew", rank: 'LEGENDARY', stage: 1, next: null, types: ['Psychic'] },
+            306: { name: "Aggron", rank: 'EPIC', stage: 3, next: null, types: ['Steel', 'Rock'] },
+            382: { name: "Kyogre", rank: 'LEGENDARY', stage: 1, next: null, types: ['Water'] },
+            383: { name: "Groudon", rank: 'LEGENDARY', stage: 1, next: null, types: ['Ground'] },
+            384: { name: "Rayquaza", rank: 'LEGENDARY', stage: 1, next: null, types: ['Dragon', 'Flying'] },
+            249: { name: "Lugia", rank: 'LEGENDARY', stage: 1, next: null, types: ['Psychic', 'Flying'] },
+            250: { name: "Ho-Oh", rank: 'LEGENDARY', stage: 1, next: null, types: ['Fire', 'Flying'] }
+        };
+
+        const BIOMES = {
+            GRASS: { 
+                name: 'Pradera Eterna', floor: 0x567d46, fog: 0x87ceeb, portalColor: 0x22c55e,
+                pokes: [1, 2, 3, 10, 12, 16, 18, 19, 25, 26, 43, 45, 52, 56, 63, 133, 135, 143, 151, 149],
+                groundTexture: 'https://threejs.org/examples/textures/terrain/grasslight-big.jpg'
+            },
+            OCEAN: { 
+                name: 'Costa Zafiro', floor: 0x1e40af, fog: 0x60a5fa, portalColor: 0x3b82f6,
+                pokes: [7, 8, 9, 54, 55, 72, 79, 86, 98, 116, 120, 129, 130, 131, 134, 382, 249],
+                groundTexture: 'https://threejs.org/examples/textures/terrain/sand.jpg'
+            },
+            CAVE: { 
+                name: 'Gruta Sombría', floor: 0x262626, fog: 0x171717, portalColor: 0x94a3b8,
+                pokes: [25, 41, 42, 50, 66, 68, 74, 76, 81, 92, 94, 95, 104, 109, 111, 112, 306, 150],
+                groundTexture: 'https://threejs.org/examples/textures/terrain/rock.jpg'
+            },
+            VOLCANO: { 
+                name: 'Pico Ardiente', floor: 0x450a0a, fog: 0x7f1d1d, portalColor: 0xef4444,
+                pokes: [4, 5, 6, 37, 38, 58, 59, 77, 78, 126, 136, 111, 112, 383, 250, 384],
+                groundTexture: 'https://threejs.org/examples/textures/terrain/lava.jpg'
+            }
+        };
+
+        // Estado del Juego
+        let scene, camera, renderer, player, ground;
+        let team = [];
+        let backpack = [];
+        let candies = 0;
+        let potions = 0;
+        let pokesInWorld = [];
+        let worldDecorations = [];
+        let portals = [];
+        let activeIndex = 0;
+        let inBattle = false;
+        let currentEnemy = null;
+        let keys = {};
+        let currentBiome = 'GRASS';
+        let isTeleporting = false;
+        let hasFirstWinOrCapture = false;
+        let clock, walkTime = 0;
+        let leftArm, rightArm, leftLeg, rightLeg;
+        
+        // --- Inicialización 3D ---
+        function init() {
+            scene = new THREE.Scene();
+            camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 500); // Reducir far clipping para mejor rendimiento
+            renderer = new THREE.WebGLRenderer({ antialias: false, alpha: false }); // Desactivar antialias para optimizar
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5)); // Limitar pixel ratio
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            document.body.appendChild(renderer.domElement);
+
+            clock = new THREE.Clock();
+
+            // Iluminación simplificada con sombras
+            const hemiLight = new THREE.HemisphereLight(0xffffff, 0x444444, 0.6);
+            scene.add(hemiLight);
+            const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+            dirLight.position.set(50, 100, 50);
+            dirLight.castShadow = true;
+            dirLight.shadow.mapSize.width = 1024;
+            dirLight.shadow.mapSize.height = 1024;
+            dirLight.shadow.camera.near = 0.5;
+            dirLight.shadow.camera.far = 500;
+            scene.add(dirLight);
+
+            // Suelo optimizado con geometría más pequeña
+            ground = new THREE.Mesh(
+                new THREE.PlaneGeometry(600, 600), // Reducir tamaño del plano
+                new THREE.MeshLambertMaterial({ side: THREE.DoubleSide }) // Usar material básico sin iluminación compleja
+            );
+            ground.rotation.x = -Math.PI / 2;
+            ground.receiveShadow = true;
+            scene.add(ground);
+
+            // Jugador más realista
+            player = new THREE.Group();
+            // Cuerpo (torso)
+            const torsoGeo = new THREE.BoxGeometry(0.6, 0.8, 0.3); // Más rectangular para torso
+            const torsoMat = new THREE.MeshLambertMaterial({color: 0xfacc15}); // Amarillo
+            const torso = new THREE.Mesh(torsoGeo, torsoMat);
+            torso.position.y = 1.0;
+            torso.castShadow = true;
+            // Cabeza
+            const headGeo = new THREE.SphereGeometry(0.3, 8, 8); // Cabeza esférica
+            const headMat = new THREE.MeshLambertMaterial({color: 0xffdbac}); // Piel
+            const head = new THREE.Mesh(headGeo, headMat);
+            head.position.y = 1.6;
+            head.castShadow = true;
+            // Gorra
+            const hatGeo = new THREE.CylinderGeometry(0.35, 0.35, 0.1, 8);
+            const hatMat = new THREE.MeshLambertMaterial({color: 0xef4444}); // Roja
+            const hat = new THREE.Mesh(hatGeo, hatMat);
+            hat.position.y = 1.8;
+            hat.castShadow = true;
+            // Brazos (dos cilindros)
+            const armGeo = new THREE.CylinderGeometry(0.1, 0.1, 0.6, 4);
+            const armMat = new THREE.MeshLambertMaterial({color: 0xfacc15});
+            leftArm = new THREE.Mesh(armGeo, armMat);
+            leftArm.position.set(-0.4, 1.0, 0);
+            leftArm.rotation.z = Math.PI / 4; // Inclinados
+            leftArm.castShadow = true;
+            rightArm = new THREE.Mesh(armGeo, armMat);
+            rightArm.position.set(0.4, 1.0, 0);
+            rightArm.rotation.z = -Math.PI / 4;
+            rightArm.castShadow = true;
+            // Piernas (dos cilindros)
+            const legGeo = new THREE.CylinderGeometry(0.15, 0.15, 0.8, 4);
+            const legMat = new THREE.MeshLambertMaterial({color: 0x334155}); // Pantalones azules
+            leftLeg = new THREE.Mesh(legGeo, legMat);
+            leftLeg.position.set(-0.2, 0.4, 0);
+            leftLeg.castShadow = true;
+            rightLeg = new THREE.Mesh(legGeo, legMat);
+            rightLeg.position.set(0.2, 0.4, 0);
+            rightLeg.castShadow = true;
+            
+            player.add(torso, head, hat, leftArm, rightArm, leftLeg, rightLeg);
+            player.position.set(0, 0, 15);
+            scene.add(player);
+
+            updateBiomeVisuals();
+            spawnPortals();
+            
+            window.addEventListener('keydown', e => keys[e.code] = true);
+            window.addEventListener('keyup', e => keys[e.code] = false);
+            window.addEventListener('resize', onWindowResize);
+
+            animate();
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        // --- Sistema de Biomas y Decoración ---
+        function updateBiomeVisuals(suppressToast = false) {
+            const data = BIOMES[currentBiome];
+            scene.background = new THREE.Color(data.fog);
+            scene.fog = new THREE.Fog(data.fog, 30, 100); // Reducir distancia de niebla
+            ground.material.color.setHex(data.floor);
+            
+            // Cargar textura para suelo según bioma
+            const loader = new THREE.TextureLoader();
+            loader.load(data.groundTexture, (texture) => {
+                texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+                texture.repeat.set(10, 10); // Ajustar repetición para realismo
+                ground.material.map = texture;
+                ground.material.needsUpdate = true;
+            });
+            
+            // Limpiar mundo
+            worldDecorations.forEach(d => scene.remove(d));
+            pokesInWorld.forEach(p => scene.remove(p));
+            worldDecorations = [];
+            pokesInWorld = [];
+
+            // Generar menos decoración (reducido de 80 a 40)
+            for(let i=0; i<40; i++) {
+                const angle = Math.random() * Math.PI * 2;
+                const radius = 15 + Math.random() * 100; // Reducir radio máximo
+                const x = Math.cos(angle) * radius;
+                const z = Math.sin(angle) * radius;
+
+                let deco;
+                if(currentBiome === 'GRASS') deco = createTree();
+                else if(currentBiome === 'OCEAN') deco = createCoral();
+                else if(currentBiome === 'CAVE') deco = createCrystal();
+                else deco = createRock();
+
+                deco.position.set(x, 0, z);
+                
+                // Rotación aleatoria para variedad
+                deco.rotation.y = Math.random() * Math.PI;
+                
+                // Escala aleatoria
+                const scale = 0.8 + Math.random() * 0.5;
+                deco.scale.set(scale, scale, scale);
+
+                deco.userData = { isObstacle: true, radius: 1.5 * scale }; // Datos para colisión
+                scene.add(deco);
+                worldDecorations.push(deco);
+            }
+
+            spawnBiomePokemon();
+            if (!suppressToast) showToast(`Bioma: ${data.name}`);
+        }
+
+        // Creadores de modelos simples con menos segmentos pero más realistas
+        function createTree() {
+            const g = new THREE.Group();
+            // Tronco más detallado con textura simulada
+            const trunkGeo = new THREE.CylinderGeometry(0.3, 0.5, 2.5, 12, 4, true); // Más alto y segmentos
+            const trunkMat = new THREE.MeshLambertMaterial({color: 0x5d4037}); // Usar Lambert para mejor iluminación
+            const trunk = new THREE.Mesh(trunkGeo, trunkMat);
+            trunk.position.y = 1.25;
+            trunk.castShadow = true;
+            // Follaje con múltiples esferas para más realismo (como hojas)
+            const foliageMat = new THREE.MeshLambertMaterial({color: 0x15803d});
+            const foliage1 = new THREE.Mesh(new THREE.SphereGeometry(1.2, 16, 16), foliageMat); // Esfera en lugar de cono
+            foliage1.position.y = 2.5;
+            foliage1.castShadow = true;
+            const foliage2 = new THREE.Mesh(new THREE.SphereGeometry(1.0, 16, 16), foliageMat);
+            foliage2.position.y = 3.5;
+            foliage2.castShadow = true;
+            const foliage3 = new THREE.Mesh(new THREE.SphereGeometry(0.8, 16, 16), foliageMat);
+            foliage3.position.y = 4.5;
+            foliage3.castShadow = true;
+            // Añadir ramas simples
+            const branchGeo = new THREE.CylinderGeometry(0.1, 0.1, 1.0, 6);
+            const branch1 = new THREE.Mesh(branchGeo, trunkMat);
+            branch1.position.set(0.5, 2.0, 0);
+            branch1.rotation.z = Math.PI / 4;
+            branch1.castShadow = true;
+            const branch2 = new THREE.Mesh(branchGeo, trunkMat);
+            branch2.position.set(-0.5, 2.5, 0);
+            branch2.rotation.z = -Math.PI / 4;
+            branch2.castShadow = true;
+            g.add(trunk, foliage1, foliage2, foliage3, branch1, branch2); return g;
+        }
+        function createCoral() {
+            const g = new THREE.Group();
+            // Forma más compleja con múltiples torus
+            const mat = new THREE.MeshLambertMaterial({color: 0xf472b6});
+            const main = new THREE.Mesh(new THREE.TorusKnotGeometry(0.6, 0.2, 32, 8), mat);
+            main.position.y = 1;
+            main.castShadow = true;
+            const branch = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.05, 1.0, 12), mat);
+            branch.position.set(0.3, 1.5, 0);
+            branch.rotation.x = Math.PI / 6;
+            branch.castShadow = true;
+            g.add(main, branch); return g;
+        }
+        function createCrystal() {
+            const mat = new THREE.MeshLambertMaterial({color: 0x60a5fa, transparent: true, opacity: 0.8});
+            const m = new THREE.Mesh(new THREE.OctahedronGeometry(1.2, 2), mat); // Más detalle
+            m.position.y = 1;
+            m.castShadow = true;
+            // Añadir cristales pequeños
+            const small1 = new THREE.Mesh(new THREE.OctahedronGeometry(0.4, 1), mat);
+            small1.position.set(0.5, 0.5, 0);
+            small1.castShadow = true;
+            const small2 = new THREE.Mesh(new THREE.OctahedronGeometry(0.3, 1), mat);
+            small2.position.set(-0.4, 0.7, 0.2);
+            small2.castShadow = true;
+            const g = new THREE.Group();
+            g.add(m, small1, small2); return g;
+        }
+        function createRock() {
+            const mat = new THREE.MeshLambertMaterial({color: 0x1c1917});
+            const m = new THREE.Mesh(new THREE.IcosahedronGeometry(1.5, 2), mat); // Icosaedro para forma más natural
+            m.position.y = 0.8;
+            m.castShadow = true;
+            // Añadir variación
+            const vertices = m.geometry.attributes.position.array;
+            for (let i = 0; i < vertices.length; i += 3) {
+                vertices[i] += (Math.random() - 0.5) * 0.3;
+                vertices[i+1] += (Math.random() - 0.5) * 0.3;
+                vertices[i+2] += (Math.random() - 0.5) * 0.3;
+            }
+            m.geometry.attributes.position.needsUpdate = true;
+            m.geometry.computeVertexNormals();
+            return m;
+        }
+
+        function spawnPortals() {
+            const bKeys = Object.keys(BIOMES);
+            bKeys.forEach((bk, i) => {
+                const angle = (i / bKeys.length) * Math.PI * 2;
+                const dist = 50; // Distancia del centro (reducida ligeramente para verlos mejor)
+                const portalGroup = new THREE.Group();
+                
+                // Anillo exterior
+                const ring = new THREE.Mesh(
+                    new THREE.TorusGeometry(3, 0.3, 8, 16), // Reducir segmentos
+                    new THREE.MeshBasicMaterial({color: BIOMES[bk].portalColor})
+                );
+                
+                // Partículas o interior
+                const inner = new THREE.Mesh(
+                    new THREE.CircleGeometry(2.8, 16), // Reducir segmentos
+                    new THREE.MeshBasicMaterial({color: BIOMES[bk].portalColor, transparent: true, opacity: 0.3, side: THREE.DoubleSide})
+                );
+
+                portalGroup.add(ring, inner);
+                // Bajamos un poco la altura para que esté más alineado con el jugador
+                portalGroup.position.set(Math.cos(angle) * dist, 2, Math.sin(angle) * dist); 
+                portalGroup.lookAt(0, 2, 0); // Mirar al centro
+                
+                portalGroup.userData = { type: 'portal', targetBiome: bk, radius: 4 }; // Radio de interacción aumentado
+                scene.add(portalGroup);
+                portals.push(portalGroup);
+            });
+        }
+
+        function spawnBiomePokemon() {
+            const loader = new THREE.TextureLoader();
+            const pokes = BIOMES[currentBiome].pokes;
+            
+            // Reducir cantidad de spawns para mejor rendimiento
+            for(let i=0; i<10; i++) {  // Reducido de 15 a 10
+                const id = pokes[Math.floor(Math.random()*pokes.length)];
+                const baseData = POKEDEX_DATA[id] || { name: 'Unknown', rank: 'COMMON', stage: 1, next: null, types: ['Normal'] };
+                const rank = RANKS[baseData.rank];
+                
+                // Sprite 3D (Billboard)
+                loader.load(`https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${id}.png`, (tex) => {
+                    const mat = new THREE.SpriteMaterial({ map: tex, transparent: true });
+                    const s = new THREE.Sprite(mat);
+                    s.scale.set(rank.scale, rank.scale, 1);
+                    
+                    // Posición aleatoria segura
+                    let pos;
+                    let safe = false;
+                    while(!safe) {
+                        pos = new THREE.Vector3((Math.random()-0.5)*200, rank.scale/2, (Math.random()-0.5)*200);
+                        if(pos.length() > 20) safe = true; // No spawnear en zona inicial
+                    }
+                    s.position.copy(pos);
+                    
+                    s.userData = { 
+                        id, 
+                        hp: Math.floor(100 * rank.multiplier), 
+                        maxHp: Math.floor(100 * rank.multiplier), 
+                        name: baseData.name, 
+                        rank: baseData.rank, 
+                        stage: baseData.stage,
+                        next: baseData.next,
+                        types: baseData.types || ['Normal'],
+                        url: `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/${id}.png`,
+                        spriteUrl: `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${id}.png`
+                    };
+                    scene.add(s);
+                    pokesInWorld.push(s);
+                });
+            }
+        }
+
+        // --- Lógica del Juego ---
+        
+        function checkCollision(newPos) {
+            // Colisión con decoración
+            for (let obj of worldDecorations) {
+                const dist = new THREE.Vector2(newPos.x, newPos.z).distanceTo(new THREE.Vector2(obj.position.x, obj.position.z));
+                if (dist < (0.5 + obj.userData.radius)) return true;
+            }
+            return false;
+        }
+
+        function animate() {
+            if(!player) return;
+            requestAnimationFrame(animate);
+
+            const delta = clock.getDelta();
+
+            if(!inBattle && !isTeleporting) {
+                // Movimiento
+                let moveSpeed = 0.4;
+                const rotationSpeed = 0.05;
+                let moved = false;
+                const oldPos = player.position.clone();
+
+                if(keys['KeyW']) { player.translateZ(moveSpeed); moved = true; }
+                if(keys['KeyS']) { player.translateZ(-moveSpeed); moved = true; }
+                if(keys['KeyA']) { player.rotation.y += rotationSpeed; }
+                if(keys['KeyD']) { player.rotation.y -= rotationSpeed; }
+
+                // Verificación de colisiones simple
+                if (moved && checkCollision(player.position)) {
+                    player.position.copy(oldPos); // Revertir si choca
+                }
+
+                // Animación de caminar
+                if (keys['KeyW'] || keys['KeyS']) {
+                    walkTime += delta * 5;
+                    leftLeg.rotation.x = Math.sin(walkTime) * 0.5;
+                    rightLeg.rotation.x = -Math.sin(walkTime) * 0.5;
+                    leftArm.rotation.x = -Math.sin(walkTime) * 0.5;
+                    rightArm.rotation.x = Math.sin(walkTime) * 0.5;
+                    player.position.y = Math.abs(Math.sin(walkTime)) * 0.2;
+                } else {
+                    leftLeg.rotation.x = 0;
+                    rightLeg.rotation.x = 0;
+                    leftArm.rotation.x = 0;
+                    rightArm.rotation.x = 0;
+                    player.position.y = 0;
+                }
+
+                // Cámara suave
+                const camOffset = new THREE.Vector3(0, 15, -20).applyQuaternion(player.quaternion);
+                const targetPos = player.position.clone().add(camOffset);
+                camera.position.lerp(targetPos, 0.1);
+                camera.lookAt(player.position.x, player.position.y + 2, player.position.z);
+
+                // Lógica de Portales (CORREGIDA)
+                portals.forEach(p => {
+                    p.rotation.z += 0.02; // Animación visual
+                    
+                    // IMPORTANTE: Calculamos distancia solo en 2D (X y Z) para ignorar la altura
+                    const dist = new THREE.Vector2(player.position.x, player.position.z).distanceTo(new THREE.Vector2(p.position.x, p.position.z));
+                    
+                    // Umbral aumentado a 8 para que sea fácil entrar
+                    if(dist < 8 && !isTeleporting) {
+                        changeBiomeTransition(p.userData.targetBiome);
+                    }
+                });
+
+                // Encuentros (Sin moverse mucho) - Corregido para legendarios usando distancia 2D
+                pokesInWorld.forEach(p => {
+                    // Hacer que miren al jugador
+                    p.lookAt(player.position.x, p.position.y, player.position.z);
+                    
+                    const dist = new THREE.Vector2(player.position.x, player.position.z).distanceTo(new THREE.Vector2(p.position.x, p.position.z));
+                    if(dist < 4) {
+                        startBattle(p);
+                    }
+                });
+            } else if (inBattle) {
+                // Cámara de batalla rotando suavemente
+                const time = Date.now() * 0.0005;
+                camera.position.x = player.position.x + Math.sin(time) * 10;
+                camera.position.z = player.position.z + Math.cos(time) * 10;
+                camera.lookAt(player.position);
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        // --- Transiciones ---
+
+        function changeBiomeTransition(newBiomeKey) {
+            isTeleporting = true;
+            const screen = document.getElementById('transition-screen');
+            screen.classList.add('active'); // Fundido a negro
+
+            setTimeout(() => {
+                // Lógica mientras está negro
+                currentBiome = newBiomeKey;
+                player.position.set(0, 0, 10); // Spawn seguro
+                player.rotation.set(0, 0, 0); // Reset rotación
+                updateBiomeVisuals();
+                
+                setTimeout(() => {
+                    screen.classList.remove('active'); // Fundido transparente
+                    setTimeout(() => isTeleporting = false, 500); // Pequeño delay para evitar input accidental
+                }, 500);
+            }, 600); // Tiempo que tarda en ponerse negro
+        }
+
+        // --- Sistema de Batalla ---
+
+        function startBattle(sprite) {
+            inBattle = true;
+            currentEnemy = sprite.userData;
+            document.getElementById('battle-overlay').style.display = 'flex';
+            
+            // Nueva lógica para el bug: Si es el starter y NaN, resetear si enemigo es raro o superior
+            const p = team[activeIndex];
+            if (activeIndex === 0 && Number.isNaN(p.hp) && currentEnemy.rank !== 'COMMON') {
+                p.hp = p.maxHp;
+                updateTeamUI();
+                updateBattlePlayerInfo();
+            }
+            
+            // Setup UI Enemigo
+            const r = RANKS[currentEnemy.rank];
+            const eRank = document.getElementById('enemy-rank');
+            eRank.innerText = r.label;
+            eRank.className = `badge ${r.color} shadow-lg`;
+            
+            document.getElementById('enemy-name').innerText = currentEnemy.name;
+            document.getElementById('enemy-img').src = currentEnemy.url;
+            updateHpBar('enemy', currentEnemy.hp, currentEnemy.maxHp);
+            
+            // Mostrar tipos enemigo
+            const enemyTypesDiv = document.getElementById('enemy-types');
+            enemyTypesDiv.innerHTML = currentEnemy.types.map(t => 
+                `<span class="type-badge type-${t.toLowerCase()}">${t}</span>`
+            ).join('');
+            
+            // Setup UI Jugador
+            updateBattlePlayerInfo();
+            
+            typeText(`¡Un ${currentEnemy.name} salvaje apareció!`);
+            enableBattleButtons(true);
+        }
+
+        function updateBattlePlayerInfo() {
+            const p = team[activeIndex];
+            document.getElementById('player-name').innerText = p.name;
+            document.getElementById('player-img').src = p.url;
+            updateHpBar('player', p.hp, p.maxHp);
+            
+            // Mostrar tipos jugador
+            const playerTypesDiv = document.getElementById('player-types');
+            playerTypesDiv.innerHTML = p.types.map(t => 
+                `<span class="type-badge type-${t.toLowerCase()}">${t}</span>`
+            ).join('');
+        }
+
+        function updateHpBar(target, hp, max) {
+            const pct = Math.max(0, (hp / max) * 100);
+            const bar = document.getElementById(`${target}-hp`);
+            const text = document.getElementById(`${target}-hp-text`);
+            
+            bar.style.width = pct + '%';
+            bar.className = `hp-fill ${pct < 25 ? 'hp-low' : pct < 50 ? 'hp-mid' : ''}`;
+            text.innerText = `${Math.ceil(hp)}/${max}`;
+        }
+
+        async function battleAction(type) {
+            enableBattleButtons(false); // Bloquear botones para evitar spam
+            const p = team[activeIndex];
+            const pImg = document.getElementById('player-img');
+            const eImg = document.getElementById('enemy-img');
+            const pContainer = document.getElementById('player-container');
+            const eContainer = document.getElementById('enemy-container');
+
+            if(type === 'attack') {
+                // Turno Jugador
+                typeText(`¡${p.name} usa Placaje!`);
+                
+                // Animación Ataque
+                pImg.classList.add('shake-anim');
+                await sleep(300);
+                pImg.classList.remove('shake-anim');
+                
+                // Animación Daño Enemigo
+                eImg.classList.add('damage-anim', 'shake-anim');
+                
+                // Cálculo de daño
+                const baseDmg = 35 * (RANKS[p.rank]?.multiplier || 1);
+                const randomVar = 0.8 + Math.random() * 0.4;
+                const finalDmg = Math.floor(baseDmg * randomVar);
+                
+                currentEnemy.hp -= finalDmg;
+                updateHpBar('enemy', currentEnemy.hp, currentEnemy.maxHp);
+                
+                await sleep(500);
+                eImg.classList.remove('damage-anim', 'shake-anim');
+
+            } else if (type === 'capture') {
+                typeText(`Lanzando Poké-Bola...`);
+                // Animación simple de lanzamiento (simulada con delay)
+                await sleep(1000);
+                
+                const catchRate = RANKS[currentEnemy.rank].catchRate;
+                const hpFactor = 1 - (currentEnemy.hp / currentEnemy.maxHp); // Más fácil con menos vida
+                const chance = (catchRate + hpFactor) / 2;
+
+                if(Math.random() < chance) {
+                    typeText(`¡${currentEnemy.name} atrapado!`);
+                    eImg.style.filter = "brightness(0) invert(1)"; // Efecto "capturado"
+                    await sleep(500);
+                    
+                    if(team.length < 4) {
+                        // Restaurar vida al capturar
+                        team.push({...currentEnemy, hp: currentEnemy.maxHp});
+                        showToast("¡Añadido al equipo!");
+                        updateTeamUI();
+                    } else if(backpack.length < 50) {
+                        backpack.push({...currentEnemy, hp: currentEnemy.maxHp});
+                        showToast("¡Añadido a la mochila!");
+                        updateBackpackUI();
+                    } else {
+                        showToast("¡Mochila llena!");
+                    }
+                    removeEnemy();
+                    endBattle();
+                    if (!hasFirstWinOrCapture) hasFirstWinOrCapture = true;
+                    return;
+                } else {
+                    typeText(`¡Se ha liberado!`);
+                    eImg.classList.add('shake-anim');
+                    await sleep(500);
+                    eImg.classList.remove('shake-anim');
+                }
+            }
+
+            // Verificar Muerte Enemigo
+            if(currentEnemy.hp <= 0) {
+                typeText(`¡El enemigo ha sido derrotado!`);
+                eImg.style.opacity = '0';
+                eImg.style.transform = 'scale(0)';
+                eImg.style.transition = '0.5s';
+                await sleep(800);
+                
+                // Añadir caramelos
+                const r = RANKS[currentEnemy.rank];
+                candies += r.candies;
+                updateCandiesUI();
+                showToast(`+${r.candies} caramelos! Total: ${candies}`);
+                
+                removeEnemy();
+                endBattle();
+                if (!hasFirstWinOrCapture) hasFirstWinOrCapture = true;
+                // Reset estilos
+                setTimeout(() => {
+                    eImg.style.opacity = '1'; 
+                    eImg.style.transform = 'scale(1)';
+                }, 500);
+                return;
+            }
+
+            // Turno Enemigo
+            await sleep(800);
+            typeText(`¡${currentEnemy.name} contraataca!`);
+            eImg.classList.add('shake-anim'); // Enemigo se mueve al atacar
+            await sleep(300);
+            eImg.classList.remove('shake-anim');
+
+            // Jugador recibe daño
+            pContainer.classList.add('shake-anim');
+            pImg.classList.add('damage-anim');
+            
+            const enemyDmg = RANKS[currentEnemy.rank].power;
+            
+            // Lógica del bug modificada
+            if (activeIndex === 0 && !hasFirstWinOrCapture && currentEnemy.rank === 'COMMON') {
+                p.hp = NaN;
+            } else {
+                p.hp -= enemyDmg;
+            }
+            
+            updateHpBar('player', p.hp, p.maxHp);
+            updateTeamUI(); // Actualizar barra sidebar también
+
+            await sleep(500);
+            pContainer.classList.remove('shake-anim');
+            pImg.classList.remove('damage-anim');
+
+            // Verificar Muerte Jugador
+            if(p.hp <= 0) {
+                typeText(`¡${p.name} se ha debilitado!`);
+                await sleep(1500);
+                
+                // Verificar si hay vivos
+                const alive = team.filter(pk => pk.hp > 0).length;
+                if(alive === 0) {
+                    document.getElementById('game-over').style.display = 'flex';
+                } else {
+                    showSwitchOverlay();
+                }
+            } else {
+                enableBattleButtons(true);
+                typeText(`¿Qué hará ${p.name}?`);
+            }
+        }
+
+        // --- Utilidades ---
+
+        function pickStarter(id) {
+            const baseData = POKEDEX_DATA[id];
+            team.push({ 
+                id, 
+                hp: 100, 
+                maxHp: 100, 
+                name: baseData.name, 
+                rank: baseData.rank, 
+                stage: baseData.stage,
+                next: baseData.next,
+                types: baseData.types,
+                url: `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/${id}.png`,
+                spriteUrl: `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${id}.png`
+            });
+            document.getElementById('starter-screen').style.display = 'none';
+            document.getElementById('inventory').style.display = 'block';
+            document.getElementById('backpack-btn').style.display = 'block';
+            document.getElementById('save-exit-btn').style.display = 'block';
+            updateTeamUI();
+            init();
+        }
+
+        function updateTeamUI() {
+            const list = document.getElementById('team-list');
+            document.getElementById('team-count').innerText = `${team.length}/4`;
+            list.innerHTML = team.map((p, i) => `
+                <div class="poke-card ${i === activeIndex ? 'active' : ''} ${p.hp <= 0 ? 'opacity-40 grayscale' : ''}" onclick="selectActive(${i})">
+                    <div class="flex items-center gap-3">
+                        <img src="${p.spriteUrl}" class="w-10 h-10 pixelated">
+                        <div class="flex-1 min-w-0">
+                            <div class="flex justify-between items-center mb-1 flex-wrap">
+                                <span class="text-[10px] font-black uppercase truncate mr-1 text-white">${p.name}</span>
+                                <div class="flex gap-1">
+                                    <span class="badge ${RANKS[p.rank].color}" style="font-size:7px; padding:1px 4px">${RANKS[p.rank].label.substring(0,1)}</span>
+                                    ${p.types.map(t => `<span class="type-badge type-${t.toLowerCase()}" style="font-size:7px;">${t}</span>`).join('')}
+                                </div>
+                            </div>
+                            <div class="hp-bar h-1.5 border-none bg-slate-700"><div class="hp-fill ${p.hp < p.maxHp*0.3 ? 'hp-low' : ''}" style="width:${(Math.max(0, p.hp)/p.maxHp)*100}%"></div></div>
+                        </div>
+                        ${p.next ? `<button onclick="evolvePokemon(${i})" class="btn-action text-xs py-1 px-2">Evolucionar</button>` : ''}
+                        <button onclick="sendToBackpack(${i})" class="btn-action bg-blue-600 text-white text-xs py-1 px-2">A Mochila</button>
+                    </div>
+                </div>
+            `).join('');
+            updatePotionButtons();
+        }
+
+        function updatePotionButtons() {
+            document.getElementById('craft-potion-btn').disabled = candies < 3;
+            document.getElementById('use-potion-btn').disabled = potions <= 0;
+            document.getElementById('potions-count').innerText = `Pociones: ${potions}`;
+        }
+
+        function craftPotion() {
+            if (candies >= 3) {
+                candies -= 3;
+                potions += 1;
+                updateCandiesUI();
+                updatePotionButtons();
+                showToast("¡Poción creada!");
+            }
+        }
+
+        function usePotion() {
+            if (potions > 0) {
+                potions -= 1;
+                team.forEach(p => p.hp = p.maxHp);
+                updateTeamUI();
+                showToast("¡Equipo sanado con poción!");
+            }
+        }
+
+        function updateBackpackUI() {
+            const list = document.getElementById('backpack-list-overlay');
+            document.getElementById('backpack-count-overlay').innerText = `${backpack.length}/50`;
+            list.innerHTML = backpack.map((p, i) => `
+                <div class="poke-card cursor-pointer" onclick="bringToTeam(${i})">
+                    <div class="flex items-center gap-3">
+                        <img src="${p.spriteUrl}" class="w-10 h-10 pixelated">
+                        <div class="flex-1 min-w-0">
+                            <div class="flex justify-between items-center mb-1 flex-wrap">
+                                <span class="text-[10px] font-black uppercase truncate mr-1 text-white">${p.name}</span>
+                                <div class="flex gap-1">
+                                    <span class="badge ${RANKS[p.rank].color}" style="font-size:7px; padding:1px 4px">${RANKS[p.rank].label.substring(0,1)}</span>
+                                    ${p.types.map(t => `<span class="type-badge type-${t.toLowerCase()}" style="font-size:7px;">${t}</span>`).join('')}
+                                </div>
+                            </div>
+                            <div class="hp-bar h-1.5 border-none bg-slate-700"><div class="hp-fill ${p.hp < p.maxHp*0.3 ? 'hp-low' : ''}" style="width:${(Math.max(0, p.hp)/p.maxHp)*100}%"></div></div>
+                        </div>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        function updateCandiesUI() {
+            document.getElementById('candies-count').innerText = `Caramelos: ${candies}`;
+            updatePotionButtons();
+        }
+
+        function evolvePokemon(index) {
+            const p = team[index];
+            if (!p.next) return showToast("No puede evolucionar más");
+            
+            const cost = p.stage === 1 ? 50 : 100;
+            if (candies < cost) return showToast(`Necesitas ${cost} caramelos`);
+            
+            const nextData = POKEDEX_DATA[p.next];
+            const rank = RANKS[nextData.rank];
+            
+            candies -= cost;
+            updateCandiesUI();
+            
+            p.id = p.next;
+            p.name = nextData.name;
+            p.rank = nextData.rank;
+            p.stage = nextData.stage;
+            p.next = nextData.next;
+            p.types = nextData.types;
+            p.maxHp = Math.floor(100 * rank.multiplier);
+            p.hp = p.maxHp;
+            p.url = `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/${p.id}.png`;
+            p.spriteUrl = `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${p.id}.png`;
+            
+            updateTeamUI();
+            showToast(`¡${p.name} ha evolucionado!`);
+        }
+
+        function sendToBackpack(index) {
+            if (team.length === 1) return showToast("No puedes mover tu único Pokémon a la mochila");
+            if (backpack.length >= 50) return showToast("Mochila llena");
+            const p = team.splice(index, 1)[0];
+            backpack.push(p);
+            if (activeIndex >= team.length) activeIndex = 0;
+            updateTeamUI();
+            updateBackpackUI();
+            showToast("Enviado a mochila");
+        }
+
+        function bringToTeam(index) {
+            if (team.length >= 4) return showToast("Equipo lleno");
+            const p = backpack.splice(index, 1)[0];
+            team.push(p);
+            updateTeamUI();
+            updateBackpackUI();
+            showToast("Añadido al equipo");
+        }
+
+        function openBackpack() {
+            updateBackpackUI();
+            document.getElementById('backpack-overlay').style.display = 'flex';
+        }
+
+        function closeBackpack() {
+            document.getElementById('backpack-overlay').style.display = 'none';
+        }
+
+        function showSwitchOverlay() {
+            const list = document.getElementById('switch-list');
+            list.innerHTML = team.map((p, i) => {
+                if (p.hp > 0 && i !== activeIndex) {
+                    return `
+                        <div class="poke-card cursor-pointer" onclick="switchTo(${i})">
+                            <div class="flex items-center gap-3">
+                                <img src="${p.spriteUrl}" class="w-10 h-10 pixelated">
+                                <div class="flex-1 min-w-0">
+                                    <div class="flex justify-between items-center mb-1 flex-wrap">
+                                        <span class="text-[10px] font-black uppercase truncate mr-1 text-white">${p.name}</span>
+                                        <div class="flex gap-1">
+                                            <span class="badge ${RANKS[p.rank].color}" style="font-size:7px; padding:1px 4px">${RANKS[p.rank].label.substring(0,1)}</span>
+                                            ${p.types.map(t => `<span class="type-badge type-${t.toLowerCase()}" style="font-size:7px;">${t}</span>`).join('')}
+                                        </div>
+                                    </div>
+                                    <div class="hp-bar h-1.5 border-none bg-slate-700"><div class="hp-fill ${p.hp < p.maxHp*0.3 ? 'hp-low' : ''}" style="width:${(Math.max(0, p.hp)/p.maxHp)*100}%"></div></div>
+                                </div>
+                            </div>
+                        </div>
+                    `;
+                }
+                return '';
+            }).join('');
+            document.getElementById('switch-overlay').style.display = 'flex';
+        }
+
+        function switchTo(i) {
+            activeIndex = i;
+            updateTeamUI();
+            updateBattlePlayerInfo();
+            typeText(`¡Adelante ${team[i].name}!`);
+            document.getElementById('switch-overlay').style.display = 'none';
+            enableBattleButtons(true);
+        }
+
+        function removeEnemy() {
+            const s = pokesInWorld.find(s => s.userData === currentEnemy);
+            if(s) scene.remove(s);
+            pokesInWorld = pokesInWorld.filter(s => s.userData !== currentEnemy);
+        }
+
+        function endBattle(isFlee = false) {
+            inBattle = false;
+            removeEnemy(); // Remover enemigo al huir para evitar bucle
+            const ol = document.getElementById('battle-overlay');
+            ol.style.opacity = '0';
+            setTimeout(() => {
+                ol.style.display = 'none';
+                ol.style.opacity = '1';
+                // Resetear posición de enemigo para animación
+                document.getElementById('enemy-img').style.transform = 'scale(1)';
+                if (isFlee) {
+                    updateBiomeVisuals(true); // Actualizar mundo sin toast
+                    showToast("¡Has huido!");
+                }
+            }, 300);
+        }
+
+        function enableBattleButtons(enable) {
+            const btns = document.querySelectorAll('.btn-action');
+            btns.forEach(b => b.disabled = !enable);
+        }
+
+        function typeText(text) {
+            const el = document.getElementById('battle-text');
+            el.innerText = text;
+            // Pequeña animación de pop
+            el.style.transform = "scale(1.05)";
+            setTimeout(() => el.style.transform = "scale(1)", 100);
+        }
+
+        function selectActive(i) { 
+            if(team[i].hp > 0 && !inBattle) { 
+                activeIndex = i; 
+                updateTeamUI(); 
+            } 
+        }
+        function showToast(m) { 
+            const t = document.getElementById('toast'); 
+            t.innerText = m; 
+            t.style.display='block'; 
+            t.classList.add('animate-bounce');
+            setTimeout(()=> { t.style.display='none'; t.classList.remove('animate-bounce'); }, 2500); 
+        }
+        function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+        // --- Sistema de Login y Registro ---
+        function showRegister() {
+            document.getElementById('login-screen').style.display = 'none';
+            document.getElementById('register-screen').style.display = 'flex';
+        }
+
+        function showLogin() {
+            document.getElementById('register-screen').style.display = 'none';
+            document.getElementById('login-screen').style.display = 'flex';
+        }
+
+        function register() {
+            const nick = document.getElementById('reg-nick-input').value;
+            const password = document.getElementById('reg-password-input').value;
+            const confirmPassword = document.getElementById('reg-confirm-password-input').value;
+
+            if (password !== confirmPassword) {
+                showToast("Las contraseñas no coinciden.");
+                return;
+            }
+
+            if (nick && password) {
+                let users = JSON.parse(localStorage.getItem('users')) || [];
+                if (users.some(user => user.nick === nick)) {
+                    showToast("El nick ya está usado. Elige otro.");
+                    return;
+                }
+
+                users.push({ nick, password, progress: {} });
+                localStorage.setItem('users', JSON.stringify(users));
+                showToast("¡Registro exitoso! Ahora inicia sesión.");
+                showLogin();
+            } else {
+                showToast("Por favor, ingresa nick y contraseña válidos.");
+            }
+        }
+
+        function login() {
+            const nick = document.getElementById('nick-input').value;
+            const password = document.getElementById('password-input').value;
+
+            if (nick && password) {
+                let users = JSON.parse(localStorage.getItem('users')) || [];
+                const user = users.find(u => u.nick === nick && u.password === password);
+                if (user) {
+                    localStorage.setItem('loggedIn', 'true');
+                    localStorage.setItem('currentUser', nick);
+                    loadProgress(user.progress);
+                    document.getElementById('login-screen').style.display = 'none';
+                    if (team.length > 0) {
+                        document.getElementById('inventory').style.display = 'block';
+                        document.getElementById('backpack-btn').style.display = 'block';
+                        document.getElementById('save-exit-btn').style.display = 'block';
+                        init(); // Reiniciar el juego con progreso cargado
+                    } else {
+                        document.getElementById('starter-screen').style.display = 'flex';
+                    }
+                    showToast("¡Sesión iniciada con éxito!");
+                } else {
+                    showToast("Credenciales incorrectas.");
+                }
+            } else {
+                showToast("Por favor, ingresa nick y contraseña válidos.");
+            }
+        }
+
+        function saveAndExit() {
+            const nick = localStorage.getItem('currentUser');
+            if (nick) {
+                let users = JSON.parse(localStorage.getItem('users')) || [];
+                const userIndex = users.findIndex(u => u.nick === nick);
+                if (userIndex !== -1) {
+                    users[userIndex].progress = {
+                        team,
+                        backpack,
+                        candies,
+                        potions,
+                        currentBiome,
+                        activeIndex,
+                        hasFirstWinOrCapture
+                    };
+                    localStorage.setItem('users', JSON.stringify(users));
+                    showToast("Progreso guardado. Saliendo...");
+                    localStorage.removeItem('loggedIn');
+                    localStorage.removeItem('currentUser');
+                    // Limpiar estado del juego
+                    team = [];
+                    backpack = [];
+                    candies = 0;
+                    potions = 0;
+                    currentBiome = 'GRASS';
+                    activeIndex = 0;
+                    hasFirstWinOrCapture = false;
+                    document.getElementById('inventory').style.display = 'none';
+                    document.getElementById('backpack-btn').style.display = 'none';
+                    document.getElementById('save-exit-btn').style.display = 'none';
+                    // Remover elementos 3D si existen
+                    if (scene) {
+                        while(scene.children.length > 0){ 
+                            scene.remove(scene.children[0]); 
+                        }
+                    }
+                    document.getElementById('login-screen').style.display = 'flex';
+                }
+            }
+        }
+
+        function loadProgress(progress) {
+            if (progress) {
+                team = progress.team || [];
+                backpack = progress.backpack || [];
+                candies = progress.candies || 0;
+                potions = progress.potions || 0;
+                currentBiome = progress.currentBiome || 'GRASS';
+                activeIndex = progress.activeIndex || 0;
+                hasFirstWinOrCapture = progress.hasFirstWinOrCapture || false;
+                updateTeamUI();
+                updateCandiesUI();
+                updatePotionButtons();
+                updateBackpackUI();
+            }
+        }
+
+        // Verificar si ya está logueado al cargar
+        if (localStorage.getItem('loggedIn') === 'true') {
+            const nick = localStorage.getItem('currentUser');
+            if (nick) {
+                let users = JSON.parse(localStorage.getItem('users')) || [];
+                const user = users.find(u => u.nick === nick);
+                if (user) {
+                    loadProgress(user.progress);
+                    document.getElementById('login-screen').style.display = 'none';
+                    if (team.length > 0) {
+                        document.getElementById('inventory').style.display = 'block';
+                        document.getElementById('backpack-btn').style.display = 'block';
+                        document.getElementById('save-exit-btn').style.display = 'block';
+                        init();
+                    } else {
+                        document.getElementById('starter-screen').style.display = 'flex';
+                    }
+                } else {
+                    localStorage.removeItem('loggedIn');
+                    localStorage.removeItem('currentUser');
+                }
+            } else {
+                localStorage.removeItem('loggedIn');
+            }
+        }
+    </script>
+</body>
+</html>
